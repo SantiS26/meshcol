@@ -1,0 +1,32 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# --- Entornos virtuales (uv crea .venv) ---
+.venv/
+venv/
+env/
+
+# --- Caches de herramientas ---
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# --- Salidas generadas (figuras de los ejemplos) ---
+*.png
+*.pdf
+!docs/**/*.png   # si algún día querés versionar figuras de la documentación
+
+# --- Sistema operativo / editores ---
+.DS_Store
+.idea/
+.vscode/
+.claude/
