@@ -45,14 +45,36 @@ meshcol/
 └── uv.lock             # versiones fijadas (reproducibilidad)
 ```
 
-## Ejemplos
+## Interfaz (app web)
+
+meshcol incluye una interfaz tipo simulador de procesos (Streamlit): se elige el
+sistema y las condiciones de la columna, se aprieta **Simular** y se ven los
+perfiles de temperatura, composicion y caudales, una tabla por etapa, el esquema
+de la columna con la animacion de convergencia, y los diagramas de equilibrio.
+
+Con `uv` (recomendado):
 
 ```bash
-uv run python examples/vle_diagrams.py
+uv run --group app streamlit run app.py
 ```
 
-Genera los diagramas T-x-y e y-x de benceno-tolueno (casi ideal) y
-etanol-agua (no ideal, con azeótropo cerca de x = 0.894).
+O con `pip` (entorno propio, sin uv):
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+Se abre en el navegador (por defecto http://localhost:8501). El caso por defecto
+(etanol-agua, 4 etapas) converge sin problemas.
+
+## Ejemplos (scripts)
+
+```bash
+uv run python examples/vle_diagrams.py     # diagramas de equilibrio
+uv run python examples/solve_column.py     # resuelve una columna por consola
+```
 
 ## Licencia
 

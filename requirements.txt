@@ -1,0 +1,19 @@
+# Dependencias para correr la interfaz de meshcol con pip.
+#   pip install -r requirements.txt
+#   streamlit run app.py
+#
+# (Si usas uv, no hace falta: "uv run --group app streamlit run app.py" ya las trae.)
+
+streamlit>=1.40
+plotly>=6.0
+matplotlib>=3.8
+pandas>=2.0
+numpy>=1.26
+scipy>=1.11
+
+# Termodinamica
+thermo>=0.4
+ugropy>=3.1
+# rdkit es dependencia de ugropy. Las versiones 2026+ dejaron de publicar wheels
+# para Mac Intel; <=2025.9.3 funciona en Linux, Windows y Mac (Intel y ARM).
+rdkit<=2025.9.3

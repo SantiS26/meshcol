@@ -1,0 +1,13 @@
+# Tema visual de meshcol: claro, sobrio, tecnico-cientifico (tipo Aspen / DWSIM).
+# Fondo blanco, gris claro en la barra lateral, azul tecnico como acento.
+[theme]
+base = "light"
+primaryColor = "#1f4e79"             # azul tecnico (botones, acentos)
+backgroundColor = "#ffffff"          # area principal: blanco
+secondaryBackgroundColor = "#eef1f5" # barra lateral / tablas: gris muy claro
+textColor = "#1a1f26"                # texto: gris casi negro
+font = "sans serif"
+
+[server]
+# Para correr en local sin abrir telemetria ni recargas raras.
+headless = true

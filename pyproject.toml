@@ -35,6 +35,7 @@ packages = ["src/meshcol"]
 # cuando alguien instala meshcol desde PyPI.
 [dependency-groups]
 app = [
+    "plotly>=6.8.0",
     "streamlit>=1.40",
 ]
 dev = [
