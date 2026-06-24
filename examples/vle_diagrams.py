@@ -19,7 +19,7 @@ import warnings
 
 import matplotlib.pyplot as plt
 
-from meshcol.vle import BinaryVLE
+from meshcol.vle import ThermoPackage
 
 # `ugropy` (vía pubchempy) tira DeprecationWarnings ruidosos al resolver nombres.
 # No afectan el resultado, así que los silenciamos para que la salida quede limpia.
@@ -31,7 +31,7 @@ P_ATM = 101325.0  # 1 atmósfera, en Pascal (las unidades internas de thermo son
 def plot_system(components, P, axes, title):
     """Dibuja el T-x-y (izquierda) y el y-x (derecha) de una binaria en `axes`."""
     name1, name2 = components
-    vle = BinaryVLE(components)
+    vle = ThermoPackage(list(components))
 
     # Generamos los datos una sola vez (txy ya trae x1, y1 y T).
     data = vle.txy(P, n=51)

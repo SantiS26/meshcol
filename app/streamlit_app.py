@@ -10,10 +10,11 @@ Correr en local:
 
 Tiene DOS modos (se elige en la barra lateral):
     - Binario:        diagramas T-x-y e y-x clasicos (2 componentes) + calculadora
-                      de punto de burbuja. Usa BinaryVLE.
+                      de punto de burbuja.
     - Multicomponente: diagrama y-x para N componentes, eligiendo el componente
-                      activo (el de los ejes) y la proporcion de los demas. Usa
-                      ThermoPackage + meshcol.viz.
+                      activo (el de los ejes) y la proporcion de los demas.
+
+Los dos modos usan el mismo motor ThermoPackage (un binario es N = 2).
 """
 
 import warnings
@@ -21,7 +22,7 @@ import warnings
 import matplotlib.pyplot as plt
 import streamlit as st
 
-from meshcol.vle import BinaryVLE, ThermoPackage
+from meshcol.vle import ThermoPackage
 from meshcol.viz import yx_multicomponent_data
 
 warnings.filterwarnings("ignore")  # silencia DeprecationWarning de pubchempy/ugropy
@@ -37,23 +38,8 @@ st.set_page_config(
     page_title="meshcol VLE", layout="wide", initial_sidebar_state="expanded"
 )
 
-# Sistemas binarios precargados (modo Binario).
-PRESETS = {
-    "Benceno - Tolueno (casi ideal)": {
-        "components": ("benzene", "toluene"),
-        "smiles": ("c1ccccc1", "Cc1ccccc1"),
-    },
-    "Etanol - Agua (azeotropo ~0.894)": {
-        "components": ("ethanol", "water"),
-        "smiles": ("CCO", "O"),
-    },
-    "Metanol - Agua (no ideal, sin azeotropo)": {
-        "components": ("methanol", "water"),
-        "smiles": ("CO", "O"),
-    },
-}
-
-# Componentes disponibles para el modo Multicomponente (nombre -> SMILES).
+# Catalogo de componentes (nombre -> SMILES). El SMILES permite que ugropy arme
+# la molecula en LOCAL (con RDKit) sin consultar PubChem -> la app corre offline.
 KNOWN_COMPONENTS = {
     "ethanol": "CCO",
     "water": "O",
@@ -67,6 +53,13 @@ KNOWN_COMPONENTS = {
     "chloroform": "C(Cl)(Cl)Cl",
 }
 
+# Sistemas binarios precargados (modo Binario): etiqueta -> par de componentes.
+PRESETS = {
+    "Benceno - Tolueno (casi ideal)": ("benzene", "toluene"),
+    "Etanol - Agua (azeotropo ~0.894)": ("ethanol", "water"),
+    "Metanol - Agua (no ideal, sin azeotropo)": ("methanol", "water"),
+}
+
 
 # =============================================================================
 # 2) Motores cacheados
@@ -74,11 +67,7 @@ KNOWN_COMPONENTS = {
 # Construir un motor arma todo el flasher de thermo: es caro. Con cache_resource
 # se construye UNA vez por sistema y se reutiliza entre interacciones (cada slider
 # re-ejecuta el script entero, asi que sin cache reconstruiriamos siempre).
-@st.cache_resource(show_spinner="Armando el motor termodinamico...")
-def get_vle(components: tuple, smiles: tuple) -> BinaryVLE:
-    return BinaryVLE(components, identifiers=smiles, identifier_type="smiles")
-
-
+# Un solo constructor para los dos modos: un binario es ThermoPackage con N = 2.
 @st.cache_resource(show_spinner="Armando el motor termodinamico...")
 def get_package(names: tuple) -> ThermoPackage:
     smiles = [KNOWN_COMPONENTS[n] for n in names]
@@ -88,15 +77,14 @@ def get_package(names: tuple) -> ThermoPackage:
 # Los datos de los diagramas dependen solo de los parametros (todos hashables):
 # los cacheamos con cache_data para no rehacer el barrido en cada rerun.
 @st.cache_data(show_spinner="Calculando el equilibrio...")
-def get_txy(preset_name: str, P: float, n: int) -> dict:
-    p = PRESETS[preset_name]
-    vle = get_vle(p["components"], p["smiles"])
-    data = vle.txy(P, n=n)
+def get_txy(names: tuple, P: float, n: int) -> dict:
+    pkg = get_package(names)
+    data = pkg.txy(P, n=n)
     return {
         "x1": data["x1"].tolist(),
         "y1": data["y1"].tolist(),
         "T_C": data["T_C"].tolist(),
-        "azeotrope": vle.azeotrope(P),
+        "azeotrope": pkg.azeotrope(P),
     }
 
 
@@ -134,9 +122,9 @@ def render_binary():
     with st.sidebar:
         preset_name = st.selectbox("Sistema", list(PRESETS.keys()))
 
-    comp = PRESETS[preset_name]["components"]
+    comp = PRESETS[preset_name]
     name1, name2 = comp
-    data = get_txy(preset_name, P, n)
+    data = get_txy(comp, P, n)
     az = data["azeotrope"]
 
     col_txy, col_yx = st.columns(2)
@@ -183,12 +171,13 @@ def render_binary():
     st.divider()
     st.subheader("Punto de burbuja")
     x1 = st.slider(f"x({name1}) en el liquido", 0.0, 1.0, 0.5, step=0.01)
-    vle = get_vle(comp, PRESETS[preset_name]["smiles"])
-    bp = vle.bubble_point(x1=x1, P=P)
+    pkg = get_package(comp)
+    bp = pkg.bubble_point([x1, 1.0 - x1], P)
+    y1 = bp.ys[0]
     m1, m2, m3 = st.columns(3)
     m1.metric("Temperatura de burbuja", f"{bp.T_celsius:.2f} C")
-    m2.metric(f"y({name1}) en el vapor", f"{bp.y1:.3f}")
-    m3.metric("Enriquecimiento (y - x)", f"{bp.y1 - x1:+.3f}")
+    m2.metric(f"y({name1}) en el vapor", f"{y1:.3f}")
+    m3.metric("Enriquecimiento (y - x)", f"{y1 - x1:+.3f}")
 
 
 # =============================================================================
