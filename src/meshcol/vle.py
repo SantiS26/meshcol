@@ -49,6 +49,27 @@ class BubblePoint:
 
 
 # =============================================================================
+# 3b) Resultado de un punto de burbuja de N componentes
+# =============================================================================
+@dataclass
+class MixtureBubblePoint:
+    """Version N-componente de BubblePoint.
+
+    En vez de los escalares x1/y1 (que solo sirven para 2 componentes), guarda
+    los VECTORES de composicion del liquido (xs) y del vapor incipiente (ys),
+    ambos de largo N y en el mismo orden que self.components.
+    """
+
+    T: float
+    xs: list[float]
+    ys: list[float]
+
+    @property
+    def T_celsius(self) -> float:
+        return self.T - 273.15
+
+
+# =============================================================================
 # 4) Motor de VLE para una mezcla binaria
 # =============================================================================
 class BinaryVLE:
@@ -250,20 +271,28 @@ class ThermoPackage:
         self._flasher = FlashVL(constants, correlations, liquid=liquid, gas=gas)
 
     # -------------------------------------------------------------------------
-    # NOTA: los metodos de abajo son COPIA EXACTA (en logica) de BinaryVLE.
-    # Todavia asumen 2 componentes (zs = [x1, 1 - x1]); se generalizan despues.
+    # bubble_point YA esta generalizado a N componentes (recibe el vector xs).
+    # txy/yx/azeotrope siguen siendo helpers de diagrama BINARIO (un T-x-y es de
+    # 2 componentes) y consumen bubble_point pasandole un vector [x1, 1-x1].
     # -------------------------------------------------------------------------
-    def bubble_point(self, x1: float, P: float) -> BubblePoint:
-        if not 0.0 <= x1 <= 1.0:
-            raise ValueError("x1 debe estar entre 0 y 1.")
+    def bubble_point(self, xs: list[float], P: float) -> MixtureBubblePoint:
+        # Antes recibia un escalar x1 y armaba zs=[x1, 1-x1] (binario hardcodeado).
+        # Ahora recibe el VECTOR completo de fracciones del liquido, de largo N.
+        if len(xs) != self.n_components:
+            raise ValueError(
+                f"xs debe tener {self.n_components} fracciones (una por componente)."
+            )
+        if any(not 0.0 <= xi <= 1.0 for xi in xs):
+            raise ValueError("cada fraccion de xs debe estar entre 0 y 1.")
+        if abs(sum(xs) - 1.0) > 1e-6:
+            raise ValueError("las fracciones de xs deben sumar 1.")
 
-        zs = [x1, 1.0 - x1]
         # VF=0  ->  fraccion vaporizada nula = linea de burbuja.
-        result = self._flasher.flash(P=P, VF=0.0, zs=zs)
+        result = self._flasher.flash(P=P, VF=0.0, zs=list(xs))
 
-        # result.gas.zs es la composicion de la fase vapor incipiente.
-        y1 = result.gas.zs[0]
-        return BubblePoint(T=result.T, x1=x1, y1=y1)
+        # result.gas.zs es el VECTOR de composicion de la fase vapor incipiente.
+        ys = list(result.gas.zs)
+        return MixtureBubblePoint(T=result.T, xs=list(xs), ys=ys)
 
     # -------------------------------------------------------------------------
     def txy(self, P: float, n: int = 51) -> dict[str, np.ndarray]:
@@ -274,8 +303,9 @@ class ThermoPackage:
         T_C = np.empty(n)
 
         for i, x1 in enumerate(x1_grid):
-            bp = self.bubble_point(float(x1), P)
-            y1[i] = bp.y1
+            # Diagrama BINARIO: armamos el vector [x1, 1-x1] y leemos y1 = ys[0].
+            bp = self.bubble_point([float(x1), 1.0 - float(x1)], P)
+            y1[i] = bp.ys[0]
             T_C[i] = bp.T_celsius
 
         return {"x1": x1_grid, "y1": y1, "T_C": T_C}
