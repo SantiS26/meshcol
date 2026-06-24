@@ -17,7 +17,9 @@ Tiene dos modos (se eligen arriba):
 import warnings
 
 import matplotlib.pyplot as plt
+import numpy as np
 import streamlit as st
+from matplotlib.patches import Circle, Ellipse, FancyArrowPatch
 
 from meshcol.column import Column
 from meshcol.vle import ThermoPackage
@@ -133,67 +135,81 @@ def modo_graficos():
 # =============================================================================
 # MODO B: modelar una columna + animacion de convergencia
 # =============================================================================
-def dibujar_columna(names, state, feed_stage):
-    """Dibuja el esquema vertical de la columna para UN estado (una iteracion).
+def dibujar_columna(names, state, feed_stage, meta, t_lims):
+    """Dibuja una columna de destilacion realista para UN estado (una iteracion).
 
-    Muestra las etapas apiladas (condensador arriba, rehervidor abajo), y sobre
-    cada una su T, su composicion y los caudales L (baja) y V (sube).
+    Es un recipiente vertical con sus platos, pintado por dentro con el perfil de
+    TEMPERATURA (azul = frio arriba, rojo = caliente abajo). Alrededor, los
+    equipos y corrientes: condensador y destilado/reflujo arriba, rehervidor y
+    fondo/vapor abajo, y la alimentacion entrando por el costado en su etapa.
+    El degrade de color escala bien aunque haya muchos platos (hasta N=100).
     """
     N = len(state.T)
-    fig, ax = plt.subplots(figsize=(6.5, 0.95 * N + 1.6))
+    T_C = [t - 273.15 for t in state.T]
+    vmin, vmax = t_lims
+
+    fig, ax = plt.subplots(figsize=(7.2, 8.2))
     ax.set_xlim(0, 10)
-    ax.set_ylim(-0.4, N + 1.0)
+    ax.set_ylim(0, 13)
     ax.axis("off")
-    box_l, box_r = 3.4, 6.6
+    ax.set_aspect("equal")
 
-    for s in range(1, N + 1):  # s = numero de etapa (1 = tope)
-        yc = N - s + 0.5       # la etapa 1 va arriba del todo
+    # --- Cuerpo del recipiente: perfil de T como un degrade vertical ---------
+    bx0, bx1 = 4.1, 5.9      # bordes izquierdo y derecho del cuerpo
+    by0, by1 = 2.2, 10.6     # base y tope de la parte cilindrica
+    perfil = np.array(T_C).reshape(N, 1)   # fila 0 = etapa 1 (tope)
+    im = ax.imshow(perfil, extent=[bx0, bx1, by0, by1], origin="upper",
+                   aspect="auto", cmap="coolwarm", vmin=vmin, vmax=vmax, zorder=1)
+    # tapas elipticas y contorno del cuerpo
+    for cy in (by0, by1):
+        ax.add_patch(Ellipse((5, cy), bx1 - bx0, 0.7, facecolor="#c9d4e0",
+                             edgecolor="#37506b", lw=1.6, zorder=2))
+    ax.plot([bx0, bx0], [by0, by1], color="#37506b", lw=1.6, zorder=3)
+    ax.plot([bx1, bx1], [by0, by1], color="#37506b", lw=1.6, zorder=3)
+    # platos (lineas) solo si son pocos; con muchos el degrade ya alcanza
+    if N <= 30:
+        for s in range(1, N):
+            y = by1 - s * (by1 - by0) / N
+            ax.plot([bx0, bx1], [y, y], color="#37506b", lw=0.5, alpha=0.5, zorder=2)
 
-        rotulo = "CONDENSADOR" if s == 1 else ("REHERVIDOR" if s == N else f"Etapa {s}")
-        color = "#dfeaf7" if s not in (1, N) else "#f7e6cf"
-        ax.add_patch(
-            plt.Rectangle(
-                (box_l, yc - 0.38), box_r - box_l, 0.76,
-                facecolor=color, edgecolor="#34557a",
-            )
-        )
-        T_C = state.T[s - 1] - 273.15
-        x0 = state.X[s - 1][0]
-        ax.text(
-            (box_l + box_r) / 2, yc,
-            f"{rotulo}\n{T_C:5.1f} C   x={x0:.3f}",
-            ha="center", va="center", fontsize=8,
-        )
+    def y_stage(s):  # centro vertical de la etapa s (1 = tope)
+        return by1 - (s - 0.5) * (by1 - by0) / N
 
-        # Liquido L que baja (a la izquierda, flecha hacia abajo).
-        ax.annotate(
-            "", xy=(box_l - 0.7, yc - 0.55), xytext=(box_l - 0.7, yc + 0.55),
-            arrowprops=dict(arrowstyle="-|>", color="#1a9e6a"),
-        )
-        ax.text(box_l - 0.85, yc, f"L={state.L[s - 1]:.0f}",
-                ha="right", va="center", fontsize=7, color="#147a52")
+    arrow = dict(arrowstyle="-|>", lw=2, color="#333", mutation_scale=16)
 
-        # Vapor V que sube (a la derecha, flecha hacia arriba).
-        ax.annotate(
-            "", xy=(box_r + 0.7, yc + 0.55), xytext=(box_r + 0.7, yc - 0.55),
-            arrowprops=dict(arrowstyle="-|>", color="#c0622a"),
-        )
-        ax.text(box_r + 0.85, yc, f"V={state.V[s - 1]:.0f}",
-                ha="left", va="center", fontsize=7, color="#9c4d1f")
+    # --- Condensador (arriba): vapor entra, salen destilado y reflujo --------
+    ax.add_patch(Circle((5, 11.7), 0.55, facecolor="#eaf0f6", edgecolor="#37506b",
+                        lw=1.6, zorder=4))
+    ax.text(5, 11.7, "Cond", ha="center", va="center", fontsize=8, zorder=5)
+    ax.add_patch(FancyArrowPatch((5, by1 + 0.3), (5, 11.15), **arrow))   # vapor al cond.
+    ax.add_patch(FancyArrowPatch((5.55, 11.7), (7.4, 11.7), **arrow))    # destilado
+    ax.text(7.5, 11.7, f"Destilado\nD={meta['D']:.0f}\nx={state.X[0][0]:.3f}",
+            ha="left", va="center", fontsize=8, color="#9c4d1f")
+    ax.add_patch(FancyArrowPatch((4.45, 11.2), (4.45, by1 + 0.05), **arrow))  # reflujo
+    ax.text(4.3, 11.35, f"Reflujo R={meta['R']:.1f}", ha="right", va="center", fontsize=8)
 
-        # Flecha de la alimentacion en la etapa de feed.
-        if s == feed_stage:
-            ax.annotate(
-                "", xy=(box_l, yc), xytext=(box_l - 2.6, yc),
-                arrowprops=dict(arrowstyle="-|>", color="#333", lw=2),
-            )
-            ax.text(box_l - 2.6, yc + 0.28, "Feed", fontsize=8, color="#333")
+    # --- Rehervidor (abajo): liquido baja, sube vapor y sale el fondo --------
+    ax.add_patch(Circle((5, 1.0), 0.55, facecolor="#eaf0f6", edgecolor="#37506b",
+                        lw=1.6, zorder=4))
+    ax.text(5, 1.0, "Reb", ha="center", va="center", fontsize=8, zorder=5)
+    ax.add_patch(FancyArrowPatch((5, 1.55), (5, by0 - 0.3), **arrow))    # vapor que sube
+    ax.add_patch(FancyArrowPatch((5.55, 1.0), (7.4, 1.0), **arrow))      # fondo
+    ax.text(7.5, 1.0, f"Fondo\nB={meta['B']:.0f}\nx={state.X[-1][0]:.3f}",
+            ha="left", va="center", fontsize=8, color="#147a52")
 
-    # Productos: destilado (arriba) y fondo (abajo).
-    ax.text(box_r + 0.85, N + 0.5, f">> Destilado\n   x={state.X[0][0]:.3f}",
-            fontsize=8, color="#9c4d1f", va="center")
-    ax.text(box_r + 0.85, -0.25, f">> Fondo\n   x={state.X[-1][0]:.3f}",
-            fontsize=8, color="#147a52", va="center")
+    # --- Alimentacion (por la izquierda, en su etapa) ------------------------
+    yf = y_stage(feed_stage)
+    ax.add_patch(FancyArrowPatch((2.2, yf), (bx0, yf),
+                 arrowstyle="-|>", lw=2.5, color="#b4232a", mutation_scale=18))
+    ax.text(2.1, yf, f"Feed\nF={meta['F']:.0f}\nz={meta['z1']:.2f}",
+            ha="right", va="center", fontsize=8, color="#b4232a")
+    ax.text(5, yf, f"etapa {feed_stage}", ha="center", va="center", fontsize=7,
+            zorder=5, bbox=dict(boxstyle="round,pad=0.15", fc="white",
+                                ec="#b4232a", alpha=0.85))
+
+    cb = fig.colorbar(im, ax=ax, fraction=0.045, pad=0.02)
+    cb.set_label("Temperatura [C]")
+    ax.text(5, 12.6, "Columna de destilacion", ha="center", fontsize=12, weight="bold")
     fig.tight_layout()
     return fig
 
@@ -207,7 +223,7 @@ def modo_columna():
         c1 = st.selectbox("Componente 1 (volatil)", list(KNOWN_COMPONENTS), index=0)
         c2 = st.selectbox("Componente 2", list(KNOWN_COMPONENTS), index=1)
         st.markdown("**Columna**")
-        N = st.slider("Numero de platos (N)", 2, 10, 4)
+        N = st.slider("Numero de platos (N)", 2, 100, 4)
         feed_stage = st.slider("Etapa de alimentacion", 1, N, min(3, N))
         st.markdown("**Operacion**")
         F = st.number_input("Caudal F", 1.0, 1000.0, 100.0, step=10.0)
@@ -215,6 +231,10 @@ def modo_columna():
         D = st.slider("Destilado D", 1.0, float(F) - 1.0, min(40.0, float(F) - 1.0))
         R = st.slider("Reflujo R", 0.2, 10.0, 2.0, step=0.1)
         P_atm = st.slider("Presion [atm]", 0.5, 3.0, 1.0, step=0.1)
+        st.caption(
+            "Nota: el solver es simple (Bloque 4). Con N grande o casos dificiles "
+            "puede no converger; el solver robusto es el Bloque 5."
+        )
 
     if c1 == c2:
         st.warning("Elegi dos componentes DISTINTOS.")
@@ -258,9 +278,18 @@ def modo_columna():
 
     state = res.history[k]
 
+    # Datos para el dibujo: caudales/etiquetas y rango de T (fijo en toda la
+    # animacion, asi los colores son comparables entre iteraciones).
+    p = st.session_state["params"]
+    meta = {"R": p[6], "D": p[7], "B": p[3] - p[7], "F": p[3], "z1": p[4]}
+    todas_T = [t - 273.15 for foto in res.history for t in foto.T]
+    t_lims = (min(todas_T), max(todas_T))
+    if t_lims[0] == t_lims[1]:           # evita un rango nulo en el colorbar
+        t_lims = (t_lims[0] - 1.0, t_lims[1] + 1.0)
+
     col_dib, col_num = st.columns([3, 2])
     with col_dib:
-        st.pyplot(dibujar_columna(names, state, feed_stage))
+        st.pyplot(dibujar_columna(names, state, feed_stage, meta, t_lims))
     with col_num:
         st.markdown("**Productos (en esta iteracion)**")
         st.metric(f"Destilado x_{names[0]}", f"{state.X[0][0]:.4f}")
