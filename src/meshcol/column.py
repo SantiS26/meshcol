@@ -11,8 +11,25 @@ Convencion de etapas: las numeramos de 1 a n_stages de ARRIBA (condensador) haci
 ABAJO (rehervidor). feed_stage es el numero de etapa donde entra la alimentacion.
 """
 
+from dataclasses import dataclass
+
 from meshcol.numerics import thomas
 from meshcol.vle import ThermoPackage
+
+
+@dataclass
+class ColumnResult:
+    """Resultado de resolver la columna (perfiles finales por etapa)."""
+
+    converged: bool   # llego a la tolerancia?
+    iterations: int   # cuantas iteraciones uso
+    T: list           # temperatura por etapa (Kelvin)
+    X: list           # composicion del LIQUIDO por etapa
+    Y: list           # composicion del VAPOR por etapa
+    L: list           # caudal de liquido por etapa
+    V: list           # caudal de vapor por etapa
+    distillate: list  # composicion del destilado (liquido de la etapa 1)
+    bottoms: list     # composicion del fondo (liquido de la ultima etapa)
 
 
 class Column:
@@ -265,6 +282,97 @@ class Column:
             L.append(V_below + S[j] - self.D)
 
         return L, V
+
+    # =========================================================================
+    # BLOQUE 4: el solver Wang-Henke. Encadena las piezas MESH en un loop.
+    # =========================================================================
+    def solve(self, tol=0.01, max_iter=50):
+        """Resuelve la columna con el metodo de Wang-Henke (bubble-point).
+
+        Es un loop de punto fijo: con un perfil de T y caudales supuestos,
+        resolvemos las composiciones; con esas composiciones recalculamos T y
+        caudales; y repetimos hasta que la T deja de cambiar. Version simple,
+        sin damping ni aceleracion (eso es el Bloque 5).
+        """
+        N = self.n_stages
+        nc = self.n_components
+
+        # --- 1) INICIALIZACION -----------------------------------------------
+        # Temperaturas de borde: el punto de ebullicion de cada componente puro.
+        pure_T = []
+        for i in range(nc):
+            x_pure = [0.0] * nc
+            x_pure[i] = 1.0
+            pure_T.append(self.thermo.bubble_point(x_pure, self.P).T)
+        T_top = min(pure_T)   # arriba va el mas volatil -> mas frio
+        T_bot = max(pure_T)   # abajo el mas pesado -> mas caliente
+        # Perfil lineal de T entre el tope y el fondo.
+        T = [T_top + (T_bot - T_top) * j / (N - 1) for j in range(N)]
+
+        # Caudales constantes por seccion (flujo molar constante de arranque):
+        #   arriba de la alimentacion  L = reflujo = R*D
+        #   en la alimentacion y abajo L = R*D + F   (feed liquido, q = 1)
+        #   vapor                      V = (R + 1)*D  en todas
+        L = [self.R * self.D + (self.F if j >= self.feed_stage - 1 else 0.0)
+             for j in range(N)]
+        V = [(self.R + 1.0) * self.D for _ in range(N)]
+
+        # Composiciones: arrancamos con la alimentacion z en todas las etapas.
+        X = [list(self.z) for _ in range(N)]
+
+        # --- 2) EL LOOP -------------------------------------------------------
+        converged = False
+        iterations = 0
+        for it in range(1, max_iter + 1):
+            iterations = it
+            T_old = list(T)
+
+            # a) K de cada etapa (uno por componente) con la T actual.
+            K = [self.thermo.K_values(T[j], self.P, X[j]) for j in range(N)]
+
+            # b) resolver las x de cada componente por separado y juntarlas.
+            X = [[0.0] * nc for _ in range(N)]
+            for i in range(nc):
+                K_i = [K[j][i] for j in range(N)]          # K del componente i
+                x_i = self.solve_component(K_i, L, V, self.z[i])
+                for j in range(N):
+                    X[j][i] = x_i[j]
+
+            # c) normalizar para que cada etapa sume 1.
+            X = self.normalize(X)
+
+            # d) nuevas temperaturas (punto de burbuja de cada etapa).
+            T = self.update_temperatures(X)
+
+            # e) nuevos caudales con el balance de energia.
+            L, V = self.update_flows(T, X)
+
+            # 3) convergencia: maximo cambio de T respecto de la iteracion previa.
+            max_dT = max(abs(T[j] - T_old[j]) for j in range(N))
+            if max_dT < tol:
+                converged = True
+                break
+
+        # --- 5) RESULTADO ----------------------------------------------------
+        # Composicion del vapor en equilibrio con cada etapa: y = K*x (normalizada).
+        K = [self.thermo.K_values(T[j], self.P, X[j]) for j in range(N)]
+        Y = []
+        for j in range(N):
+            y = [K[j][i] * X[j][i] for i in range(nc)]
+            s = sum(y)
+            Y.append([yi / s for yi in y])
+
+        return ColumnResult(
+            converged=converged,
+            iterations=iterations,
+            T=T,
+            X=X,
+            Y=Y,
+            L=L,
+            V=V,
+            distillate=list(X[0]),     # destilado = liquido de la etapa 1
+            bottoms=list(X[-1]),       # fondo = liquido de la ultima etapa
+        )
 
     def __repr__(self):
         return (
