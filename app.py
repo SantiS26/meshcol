@@ -18,7 +18,14 @@ Organizacion del archivo:
     6) Cuerpo: resumen + pestañas (Resultados / Tabla / Columna / Equilibrio).
 """
 
+import os
+import sys
 import warnings
+
+# meshcol vive en src/ (src-layout). Para poder correr "streamlit run app.py" sin
+# instalar el paquete, agregamos src/ al path ANTES de importar meshcol. Asi el
+# flujo "pip install -r requirements.txt; streamlit run app.py" funciona directo.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
 
 import matplotlib.pyplot as plt
 import numpy as np
