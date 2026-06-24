@@ -11,10 +11,20 @@ Convencion de etapas: las numeramos de 1 a n_stages de ARRIBA (condensador) haci
 ABAJO (rehervidor). feed_stage es el numero de etapa donde entra la alimentacion.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from meshcol.numerics import thomas
 from meshcol.vle import ThermoPackage
+
+
+@dataclass
+class IterationState:
+    """Foto de la columna en UNA iteracion del solver (para animar la convergencia)."""
+
+    T: list  # temperatura por etapa (Kelvin)
+    X: list  # composicion del liquido por etapa
+    L: list  # caudal de liquido por etapa
+    V: list  # caudal de vapor por etapa
 
 
 @dataclass
@@ -30,6 +40,8 @@ class ColumnResult:
     V: list           # caudal de vapor por etapa
     distillate: list  # composicion del destilado (liquido de la etapa 1)
     bottoms: list     # composicion del fondo (liquido de la ultima etapa)
+    # Historial de iteraciones (vacio si no se pidio record_history).
+    history: list = field(default_factory=list)
 
 
 class Column:
@@ -286,14 +298,28 @@ class Column:
     # =========================================================================
     # BLOQUE 4: el solver Wang-Henke. Encadena las piezas MESH en un loop.
     # =========================================================================
-    def solve(self, tol=0.01, max_iter=50):
+    def solve(self, tol=0.01, max_iter=50, record_history=False):
         """Resuelve la columna con el metodo de Wang-Henke (bubble-point).
 
         Es un loop de punto fijo: con un perfil de T y caudales supuestos,
         resolvemos las composiciones; con esas composiciones recalculamos T y
         caudales; y repetimos hasta que la T deja de cambiar. Version simple,
         sin damping ni aceleracion (eso es el Bloque 5).
+
+        Si record_history=True, guarda una foto (T, X, L, V) de cada iteracion en
+        result.history. Sirve para ANIMAR la convergencia en la interfaz. Por
+        defecto esta apagado para no cambiar el comportamiento de siempre.
         """
+        history = []
+
+        def snapshot():
+            # Copias para que cada foto sea independiente (no se pisen entre si).
+            return IterationState(
+                T=list(T),
+                X=[list(x) for x in X],
+                L=list(L),
+                V=list(V),
+            )
         N = self.n_stages
         nc = self.n_components
 
@@ -319,6 +345,10 @@ class Column:
 
         # Composiciones: arrancamos con la alimentacion z en todas las etapas.
         X = [list(self.z) for _ in range(N)]
+
+        # Foto 0: el estado inicial (la conjetura), antes de iterar.
+        if record_history:
+            history.append(snapshot())
 
         # --- 2) EL LOOP -------------------------------------------------------
         converged = False
@@ -347,6 +377,10 @@ class Column:
             # e) nuevos caudales con el balance de energia.
             L, V = self.update_flows(T, X)
 
+            # Foto de esta iteracion (para la animacion de convergencia).
+            if record_history:
+                history.append(snapshot())
+
             # 3) convergencia: maximo cambio de T respecto de la iteracion previa.
             max_dT = max(abs(T[j] - T_old[j]) for j in range(N))
             if max_dT < tol:
@@ -372,6 +406,7 @@ class Column:
             V=V,
             distillate=list(X[0]),     # destilado = liquido de la etapa 1
             bottoms=list(X[-1]),       # fondo = liquido de la ultima etapa
+            history=history,
         )
 
     def __repr__(self):
