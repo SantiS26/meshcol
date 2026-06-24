@@ -70,6 +70,22 @@ class MixtureBubblePoint:
 
 
 # =============================================================================
+# 3c) Entalpias molares de las dos fases (para el balance de energia)
+# =============================================================================
+@dataclass
+class MolarEnthalpies:
+    """Entalpia molar de cada fase, en J/mol.
+
+    Los valores son relativos al estado de referencia de thermo (no son
+    absolutos), pero su DIFERENCIA vapor - liquido si es fisica: a igual T y
+    composicion equivale (aprox.) al calor latente de vaporizacion de la mezcla.
+    """
+
+    liquid: float
+    vapor: float
+
+
+# =============================================================================
 # 4) Motor de VLE para una mezcla binaria
 # =============================================================================
 class BinaryVLE:
@@ -270,6 +286,12 @@ class ThermoPackage:
         # --- (f) El "flasher": resuelve el equilibrio L-V -------------------
         self._flasher = FlashVL(constants, correlations, liquid=liquid, gas=gas)
 
+        # Guardamos las fases liquida y vapor "plantilla": con .to(T,P,zs) las
+        # reevaluamos en cualquier condicion para sacar K y entalpias sin tener
+        # que resolver un flash completo.
+        self._liquid = liquid
+        self._gas = gas
+
     # -------------------------------------------------------------------------
     # bubble_point YA esta generalizado a N componentes (recibe el vector xs).
     # txy/yx/azeotrope siguen siendo helpers de diagrama BINARIO (un T-x-y es de
@@ -293,6 +315,43 @@ class ThermoPackage:
         # result.gas.zs es el VECTOR de composicion de la fase vapor incipiente.
         ys = list(result.gas.zs)
         return MixtureBubblePoint(T=result.T, xs=list(xs), ys=ys)
+
+    # -------------------------------------------------------------------------
+    def K_values(self, T: float, P: float, xs: list[float]) -> list[float]:
+        # Constante de equilibrio K_i = y_i / x_i de cada componente. La forma
+        # rigurosa es K_i = phi_i^L / phi_i^V, el cociente de los coeficientes de
+        # fugacidad de cada fase. Para nuestro modelo (liquido gamma-Psat, vapor
+        # gas ideal) eso equivale a K_i = gamma_i * Psat_i / P.
+        #
+        # OJO: K depende de T, P y xs; hay que pasarle la T a la que se evalua
+        # (en la columna sera la T de cada etapa). El solver lo pide directo.
+        if len(xs) != self.n_components:
+            raise ValueError(
+                f"xs debe tener {self.n_components} fracciones (una por componente)."
+            )
+
+        # .to(T,P,zs) reevalua cada fase "plantilla" en la condicion pedida.
+        liquid = self._liquid.to(T=T, P=P, zs=list(xs))
+        gas = self._gas.to(T=T, P=P, zs=list(xs))
+
+        phis_liquid = liquid.phis()  # coef. de fugacidad en el liquido
+        phis_gas = gas.phis()        # en el vapor (= 1 para gas ideal)
+        return [pl / pg for pl, pg in zip(phis_liquid, phis_gas)]
+
+    # -------------------------------------------------------------------------
+    def enthalpies(self, T: float, P: float, xs: list[float]) -> MolarEnthalpies:
+        # Entalpia molar del liquido y del vapor a (T, P, xs). Las dos las
+        # calcula thermo a partir de las capacidades calorificas y los calores
+        # de vaporizacion ya cargados en las correlaciones. Las usaremos en el
+        # balance de energia del solver de columna.
+        if len(xs) != self.n_components:
+            raise ValueError(
+                f"xs debe tener {self.n_components} fracciones (una por componente)."
+            )
+
+        liquid = self._liquid.to(T=T, P=P, zs=list(xs))
+        gas = self._gas.to(T=T, P=P, zs=list(xs))
+        return MolarEnthalpies(liquid=liquid.H(), vapor=gas.H())
 
     # -------------------------------------------------------------------------
     def txy(self, P: float, n: int = 51) -> dict[str, np.ndarray]:

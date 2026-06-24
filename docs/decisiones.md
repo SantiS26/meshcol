@@ -77,3 +77,30 @@ para entender por que el codigo usa estos modelos y no otros.
      por UNIFAC en el liquido, vapor ideal). Si en el futuro trabajamos a presion
      alta, habria que reemplazarlo por una ecuacion de estado cubica
      (Peng-Robinson o SRK).
+
+---
+
+## 2026-06-24 - Bloque 2: ThermoPackage N-componente
+
+### Decisiones
+
+9. **Refactor BinaryVLE -> ThermoPackage (N componentes).**
+   - *Que:* se generalizo el motor de 2 a N componentes en pasos chicos (constructor,
+     luego bubble_point con vector xs), dejando BinaryVLE intacta como red de seguridad.
+   - *Por que:* el solver de columna necesita manejar mezclas de cualquier numero de
+     componentes. Hacerlo por pasos verificados evita romper lo que ya andaba.
+
+10. **K_values via coeficientes de fugacidad (phi_L / phi_V).**
+    - *Que:* K_i se calcula como el cociente de los coeficientes de fugacidad de cada
+      fase reevaluando las fases con .to(T,P,zs), en vez de armar K_i = gamma*Psat/P a mano.
+    - *Por que:* usa la maquinaria de thermo de forma rigurosa y queda valido si despues
+      cambiamos el modelo de fase (p. ej. vapor no ideal). Se verifico que da identico a y/x.
+
+11. **Visualizador: figura matplotlib estatica (no sliders ni HTML).**
+    - *Que:* el diagrama y-x multicomponente es una funcion que arma una figura y la
+      devuelve (con opcion de guardar PNG), no una ventana interactiva con sliders.
+    - *Por que:* es lo mas simple y robusto. Funciona sin entorno grafico (se testea
+      guardando un PNG en headless/CI), no agrega dependencias (matplotlib ya estaba) y
+      se invoca con una sola llamada. La eleccion del componente activo y la proporcion
+      de los demas se pasan como argumentos (mas reproducible que arrastrar sliders).
+      Una capa interactiva se puede agregar encima mas adelante si hace falta.
