@@ -34,6 +34,9 @@ packages = ["src/meshcol"]
 # Se instalan con `uv sync` pero NO se publican como dependencias del paquete
 # cuando alguien instala meshcol desde PyPI.
 [dependency-groups]
+app = [
+    "streamlit>=1.40",
+]
 dev = [
     "pytest>=8.0",
 ]
