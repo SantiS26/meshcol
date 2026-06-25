@@ -46,15 +46,28 @@ warnings.filterwarnings("ignore")  # silencia DeprecationWarning de pubchempy/ug
 ATM = 101325.0
 
 # Componentes con su SMILES, para que ugropy arme la molecula en local (offline).
+# Todos verificados: thermo tiene datos y ugropy les asigna grupos UNIFAC.
+# ("2-butanone" es la MEK, metil etil cetona.)
 KNOWN_COMPONENTS = {
-    "ethanol": "CCO",
-    "water": "O",
     "methanol": "CO",
+    "ethanol": "CCO",
+    "1-propanol": "CCCO",
+    "2-propanol": "CC(C)O",
+    "1-butanol": "CCCCO",
+    "water": "O",
+    "pentane": "CCCCC",
+    "hexane": "CCCCCC",
+    "heptane": "CCCCCCC",
+    "octane": "CCCCCCCC",
     "benzene": "c1ccccc1",
     "toluene": "Cc1ccccc1",
+    "cyclohexane": "C1CCCCC1",
     "acetone": "CC(=O)C",
-    "n-hexane": "CCCCCC",
-    "1-propanol": "CCCO",
+    "2-butanone": "CCC(=O)C",
+    "ethyl acetate": "CCOC(=O)C",
+    "chloroform": "ClC(Cl)Cl",
+    "acetonitrile": "CC#N",
+    "acetic acid": "CC(=O)O",
 }
 
 # Paleta sobria (azul tecnico + acentos apagados) para componentes y corrientes.
@@ -106,15 +119,16 @@ def get_package(names):
 
 
 @st.cache_data(show_spinner=False)
-def run_solver(names, N, feed_stage, F, z1, P, R, D, q):
+def run_solver(names, N, feed_stage, F, z, P, R, D, q):
     # Construye la columna y la resuelve guardando el historial de iteraciones.
+    # z es ahora el vector COMPLETO de fracciones (una por componente).
     smiles = [KNOWN_COMPONENTS[n] for n in names]
     col = Column(
         list(names),
         n_stages=N,
         feed_stage=feed_stage,
         F=F,
-        z=[z1, 1.0 - z1],
+        z=list(z),
         P=P,
         specs={"R": R, "D": D},
         q=q,
@@ -273,7 +287,7 @@ def fig_columna(names, state, feed_stage, meta, t_lims):
     yf = y_stage(feed_stage)
     ax.add_patch(FancyArrowPatch((2.2, yf), (bx0, yf),
                  arrowstyle="-|>", lw=2.5, color="#b4232a", mutation_scale=18))
-    ax.text(2.1, yf, f"Feed\nF={meta['F']:.0f}\nz={meta['z1']:.2f}",
+    ax.text(2.1, yf, f"Feed\nF={meta['F']:.0f}\nz={meta['z'][0]:.2f}",
             ha="right", va="center", fontsize=8, color="#b4232a")
     ax.text(5, yf, f"etapa {feed_stage}", ha="center", va="center", fontsize=7,
             zorder=5, bbox=dict(boxstyle="round,pad=0.15", fc="white",
@@ -289,41 +303,69 @@ def fig_columna(names, state, feed_stage, meta, t_lims):
 # 5) Barra lateral: inputs por seccion
 # =============================================================================
 def sidebar_inputs():
+    # Todos los numeros son CAMPOS DE TEXTO (st.number_input), no sliders: asi el
+    # usuario puede escribir cualquier valor dentro de rangos amplios. Despues se
+    # validan a mano y, si algo no cierra, se muestra un mensaje claro.
     with st.sidebar:
         st.markdown("### Configuracion")
 
         st.markdown("**Sistema**")
-        c1 = st.selectbox("Componente 1 (clave liviano)", list(KNOWN_COMPONENTS),
-                          index=0)
-        c2 = st.selectbox("Componente 2 (clave pesado)", list(KNOWN_COMPONENTS),
-                          index=1)
+        selected = st.multiselect(
+            "Componentes (elegi 2 o mas)",
+            list(KNOWN_COMPONENTS.keys()),
+            default=["ethanol", "water"],
+        )
 
         st.markdown("**Geometria**")
-        N = st.slider("Numero de etapas N", 2, 100, 4)
-        feed_stage = st.slider("Etapa de alimentacion", 1, N, min(3, N))
+        N = int(st.number_input("Numero de etapas N", min_value=2, max_value=200,
+                                value=4, step=1))
+        feed_stage = int(st.number_input("Etapa de alimentacion", min_value=1,
+                                         max_value=200, value=min(3, N), step=1))
 
         st.markdown("**Alimentacion**")
-        F = st.number_input("Caudal F [mol/h]", 1.0, 100000.0, 100.0, step=10.0)
-        z1 = st.slider(f"z de {c1} en el feed", 0.05, 0.95, 0.40, step=0.05)
+        F = st.number_input("Caudal F [mol/h]", min_value=0.001, value=100.0,
+                            step=10.0)
+        st.caption("Fracciones molares del feed (deben sumar 1):")
+        n = len(selected)
+        z = []
+        for comp in selected:
+            zi = st.number_input(
+                f"z  {comp}", min_value=0.0, max_value=1.0,
+                value=round(1.0 / n, 4) if n else 0.0,
+                step=0.01, format="%.4f", key=f"z_{comp}",
+            )
+            z.append(zi)
         st.selectbox("Estado termico", ["Liquido saturado (q = 1)"], index=0)
         q = 1.0  # el modelo actual asume alimentacion liquida saturada
 
         st.markdown("**Operacion**")
-        P_atm = st.slider("Presion [atm]", 0.5, 3.0, 1.0, step=0.1)
-        R = st.slider("Relacion de reflujo R", 0.2, 10.0, 2.0, step=0.1)
-        D = st.slider("Destilado D [mol/h]", 1.0, float(F) - 1.0,
-                      min(40.0, float(F) - 1.0))
+        P_atm = st.number_input("Presion [atm]", min_value=0.01, max_value=100.0,
+                                value=1.0, step=0.1)
+        R = st.number_input("Relacion de reflujo R", min_value=0.0, max_value=1000.0,
+                            value=2.0, step=0.5)
+        D = st.number_input("Destilado D [mol/h]", min_value=0.0, value=40.0,
+                            step=5.0)
 
         st.divider()
         simular = st.button("Simular", type="primary", use_container_width=True)
 
-    if c1 == c2:
-        st.sidebar.error("Elegi dos componentes distintos.")
-        return None
+    # --- Validaciones de sensatez, con mensajes claros -----------------------
+    errores = []
+    if len(selected) < 2:
+        errores.append("Elegi al menos 2 componentes.")
+    if len(selected) >= 2 and abs(sum(z) - 1.0) > 1e-6:
+        errores.append(f"Las fracciones z deben sumar 1 (ahora suman {sum(z):.4f}).")
+    if not 1 <= feed_stage <= N:
+        errores.append(f"La etapa de alimentacion debe estar entre 1 y N = {N}.")
+    if not 0.0 < D < F:
+        errores.append(f"El destilado D debe estar entre 0 y F = {F:.4g}.")
+    for e in errores:
+        st.sidebar.error(e)
 
-    if simular:
-        return ((c1, c2), N, feed_stage, F, z1, P_atm * ATM, R, D, q)
-    return False  # no se apreto Simular en este rerun
+    # Devolvemos los parametros solo si se apreto Simular y todo es valido.
+    if simular and not errores:
+        return (tuple(selected), N, feed_stage, F, tuple(z), P_atm * ATM, R, D, q)
+    return None
 
 
 # =============================================================================
@@ -331,17 +373,14 @@ def sidebar_inputs():
 # =============================================================================
 def render_resumen(res, meta, names):
     c = st.columns(5)
-    if res.converged:
-        c[0].metric("Convergencia", "Si")
-    else:
-        c[0].metric("Convergencia", "No")
+    c[0].metric("Convergencia", "Si" if res.converged else "No")
     c[1].metric("Iteraciones", res.iterations)
     c[2].metric(f"Destilado x({names[0]})", f"{res.distillate[0]:.4f}")
     c[3].metric(f"Fondo x({names[0]})", f"{res.bottoms[0]:.4f}")
     # Balance global: residuo maximo entre componentes de  F*z - (D*x_D + B*x_B).
     resid = 0.0
     for i in range(len(names)):
-        entra = meta["F"] * (meta["z1"] if i == 0 else 1 - meta["z1"])
+        entra = meta["F"] * meta["z"][i]
         sale = meta["D"] * res.distillate[i] + meta["B"] * res.bottoms[i]
         resid = max(resid, abs(entra - sale))
     c[4].metric("Balance (residuo max)", f"{resid:.2e}")
@@ -390,12 +429,10 @@ def main():
     header()
     params = sidebar_inputs()
 
-    if params is None:  # error de input (componentes iguales)
-        return
-
-    # Recordamos la ultima simulacion pedida, para que el slider de iteracion
-    # no obligue a re-simular en cada rerun.
-    if params:  # se apreto Simular: guardamos los parametros nuevos
+    # Recordamos la ultima simulacion VALIDA pedida, para que el slider de
+    # iteracion no obligue a re-simular en cada rerun. Si los inputs no son
+    # validos, params es None y se mantiene la ultima simulacion buena.
+    if params is not None:
         st.session_state["params"] = params
     if "params" not in st.session_state:
         st.info(
@@ -407,9 +444,21 @@ def main():
     p = st.session_state["params"]
     names = p[0]
     feed_stage = p[2]
-    meta = {"R": p[6], "D": p[7], "B": p[3] - p[7], "F": p[3], "z1": p[4]}
+    meta = {"R": p[6], "D": p[7], "B": p[3] - p[7], "F": p[3], "z": list(p[4])}
 
-    # --- Resolver con manejo de errores elegante -----------------------------
+    # --- 1) Los componentes son soportados? (grupos UNIFAC + datos) ----------
+    try:
+        get_package(names)
+    except Exception as exc:
+        st.error(
+            "Uno o mas componentes no son soportados por el modelo (faltan grupos "
+            "UNIFAC o datos en thermo/ugropy). Proba con otra combinacion."
+        )
+        with st.expander("Detalles tecnicos"):
+            st.code(f"{type(exc).__name__}: {exc}")
+        return
+
+    # --- 2) Resolver, con manejo de errores elegante -------------------------
     try:
         res = run_solver(*p)
     except Exception as exc:
@@ -443,11 +492,17 @@ def main():
     with tab_col:
         render_columna(res, names, feed_stage, meta)
     with tab_eq:
-        try:
-            eq = equilibrio_data(names, p[5])
-            st.plotly_chart(fig_equilibrio(names, eq), use_container_width=True)
-        except Exception:
-            st.info("Diagrama de equilibrio no disponible para este sistema.")
+        if len(names) == 2:
+            try:
+                eq = equilibrio_data(names, p[5])
+                st.plotly_chart(fig_equilibrio(names, eq), use_container_width=True)
+            except Exception:
+                st.info("Diagrama de equilibrio no disponible para este sistema.")
+        else:
+            st.info(
+                "Los diagramas T-x-y / y-x son para sistemas binarios. Elegi "
+                "exactamente 2 componentes para verlos."
+            )
 
 
 main()
